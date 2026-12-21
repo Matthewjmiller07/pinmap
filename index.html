@@ -562,6 +562,7 @@ const SHARED_UID = params.get("uid");
 const MODE = SHARED_UID ? "shared" : "owner";
 let places = [];
 let user = null;
+let remoteReady = false; // never write to the account until its pins have loaded
 let demo = false;
 let fb = null; // { auth, db, fns }
 let countryInfo = { byName: {}, byCode: {} };
@@ -594,6 +595,7 @@ let saveTimer = null;
 function save() {
   if (demo || MODE === "shared") return;
   if (!user) { localStorage.setItem(GUEST_KEY, JSON.stringify(serial())); flashSave("saved locally"); return; }
+  if (!remoteReady) { toast("Still loading your map. Try that again in a moment.", "err"); return; }
   flashSave("saving…");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
@@ -1238,24 +1240,59 @@ async function boot() {
   setOwnerUI();
   try { await initFirebase(); } catch (e) { console.error(e); toast("Sign-in is unavailable right now; pins save in this browser.", "err"); return; }
   fb.authFns.onAuthStateChanged(fb.auth, async u => {
-    user = u; setOwnerUI(); demo = false;
+    user = u; remoteReady = false; setOwnerUI(); demo = false;
     if (!u) { places = loadGuest(); render(); return; }
-    const { doc, getDoc, setDoc } = fb.fs;
-    const ref = doc(fb.db, "users", u.uid);
     ownerName = u.displayName || u.email || "";
-    setDoc(ref, { ownerName: ownerName || "Unknown User", email: u.email || "Unknown Email" }, { merge: true }).catch(console.error);
-    try {
-      const snap = await getDoc(ref);
-      const remote = clean(snap.exists() ? snap.data().allData : []);
-      const guest = loadGuest();
-      places = remote;
-      if (guest.length) {
-        const fresh = guest.filter(g => !remote.some(r => placeKey(r) === placeKey(g)));
-        if (fresh.length) toast(`You have ${fresh.length} guest pin${fresh.length > 1 ? "s" : ""} in this browser.`, "", { label: "Add to account", fn: () => { places.push(...fresh); localStorage.removeItem(GUEST_KEY); commit(); fitAll(); } });
-      }
-      render(); fitAll();
-    } catch (e) { console.error(e); toast("Couldn't load your map. Try reloading.", "err"); }
+    $("#hero-kicker").textContent = "Loading your map…";
+    let remote;
+    try { remote = await fetchRemote(u); }
+    catch (e) {
+      console.error("load failed", e);
+      $("#hero-kicker").textContent = "Couldn't load your map";
+      toast(`Couldn't load your saved pins (${e.code || e.message}). Nothing was changed. Reload to try again.`, "err", { label: "Reload", fn: () => location.reload() });
+      return;
+    }
+    if (user !== u) return;
+    places = remote; remoteReady = true; setOwnerUI();
+    render(); fitAll();
+    if (remote.length) toast(`Loaded ${remote.length} pin${remote.length > 1 ? "s" : ""} from your account`, "ok");
+    const { doc, setDoc } = fb.fs;
+    setDoc(doc(fb.db, "users", u.uid), { ownerName: ownerName || "Unknown User", email: u.email || "Unknown Email" }, { merge: true }).catch(e => console.warn("ownerName write failed", e));
+    const guest = loadGuest();
+    const fresh = guest.filter(g => !remote.some(r => placeKey(r) === placeKey(g)));
+    if (fresh.length) toast(`You have ${fresh.length} guest pin${fresh.length > 1 ? "s" : ""} in this browser.`, "", { label: "Add to account", fn: () => { places.push(...fresh); localStorage.removeItem(GUEST_KEY); commit(); fitAll(); } });
   });
+}
+
+// Read users/{uid}.allData. The Firestore SDK first; if its connection is blocked or
+// stalls (ad blockers, strict networks), fall back to the REST API with the same sign-in.
+async function fetchRemote(u) {
+  const { doc, getDoc } = fb.fs;
+  try {
+    const snap = await Promise.race([
+      getDoc(doc(fb.db, "users", u.uid)),
+      sleep(9000).then(() => { throw Object.assign(new Error("timed out"), { code: "timeout" }); })
+    ]);
+    return clean(snap.exists() ? snap.data().allData : []);
+  } catch (e) {
+    console.warn("Firestore SDK read failed, trying REST", e);
+    const token = await u.getIdToken();
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/users/${u.uid}?key=${firebaseConfig.apiKey}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (r.status === 404) return [];
+    if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { code: e.code || `http-${r.status}` });
+    const j = await r.json();
+    return clean(fromFirestore(j.fields?.allData) || []);
+  }
+}
+function fromFirestore(v) {
+  if (!v) return undefined;
+  const [k, val] = Object.entries(v)[0];
+  if (k === "arrayValue") return (val.values || []).map(fromFirestore);
+  if (k === "mapValue") return Object.fromEntries(Object.entries(val.fields || {}).map(([a, b]) => [a, fromFirestore(b)]));
+  if (k === "integerValue") return parseInt(val);
+  if (k === "doubleValue") return +val;
+  if (k === "nullValue") return null;
+  return val;
 }
 
 async function loadGeo() {
