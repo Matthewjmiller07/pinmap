@@ -453,7 +453,7 @@ footer a:hover { color: var(--amber); }
 
   <footer>
     <span>PinMap · built by <a href="https://matthew-miller.netlify.app/projects">Matthew Miller</a></span>
-    <span>Tiles © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · <a href="https://carto.com/attributions">CARTO</a> · places from <a href="https://www.geonames.org/">GeoNames</a></span>
+    <span>Tiles © <a href="https://www.esri.com/">Esri</a> · <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · places from <a href="https://www.geonames.org/">GeoNames</a></span>
   </footer>
 </main>
 
@@ -611,9 +611,9 @@ function flashSave(s) { const el = $("#save-state"); el.textContent = s; clearTi
 /* ───────────────────────── map ───────────────────────── */
 const map = L.map("map", { worldCopyJump: true, zoomControl: true, minZoom: 2, attributionControl: true }).setView([30, 0], 2);
 map.zoomControl.setPosition("topright");
-L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; <a href="https://carto.com/attributions">CARTO</a>', subdomains: "abcd", maxZoom: 19
-}).addTo(map);
+// Esri Dark Gray Canvas: free, no API key (CARTO now watermarks tiles without one)
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors", maxNativeZoom: 16, maxZoom: 19 }).addTo(map);
+L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, maxZoom: 19, pane: "overlayPane", opacity: .8 }).addTo(map);
 map.createPane("fills"); map.getPane("fills").style.zIndex = 350;
 const layers = {
   countries: L.layerGroup().addTo(map),
@@ -1078,7 +1078,8 @@ function openDrawer(d, loading = false) {
   fillDrawer(d, loading);
   if (!mini) {
     mini = L.map("minimap", { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, touchZoom: false });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { subdomains: "abcd" }).addTo(mini);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16 }).addTo(mini);
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}", { maxNativeZoom: 16, opacity: .8 }).addTo(mini);
   }
   setTimeout(() => {
     mini.invalidateSize(); mini.setView([d.lat, d.lon], 9);
